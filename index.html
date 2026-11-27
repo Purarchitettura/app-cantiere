@@ -299,7 +299,7 @@ const CONFIG = {
   CONTATTI_DEFAULT: 'geometrailariocorro@gmail.com · PEC ilariocorro@geopec.it · tel. 3475648284',
 };
 const MODE = CONFIG.CLIENT_ID && CONFIG.ROOT_FOLDER_ID ? 'drive' : 'demo';
-const APP_VERSION = '2.14 punti del rapporto senza sovrapposizioni · 27/11/2026';
+const APP_VERSION = '2.15 punti del rapporto collegati alle foto · 27/11/2026';
 
 /* =====================================================================
    REGOLE PER GLI AGGIORNAMENTI (da rispettare in ogni modifica futura)
@@ -1284,7 +1284,10 @@ function jpegInfo(bytes) {
 
 class PDFDoc {
   constructor(title) { this.pages = []; this.images = []; this.W = 210; this.H = 297; this.k = 72 / 25.4; this.title = title || ''; }
-  addPage() { const p = { ops: [] }; this.pages.push(p); this.p = p; return p; }
+  addPage() { const p = { ops: [], links: [] }; this.pages.push(p); this.p = p; return p; }
+  // collegamenti interni: un'area cliccabile (in mm) porta al punto registrato con dest()
+  link(x, y, w, hh, key) { if (key != null) this.p.links.push({ x, y, w, hh, key }); }
+  dest(key, y) { (this.dests ||= {})[key] = { page: this.pages.indexOf(this.p), y }; }
   X(mm) { return (mm * this.k).toFixed(2); }
   Y(mm) { return ((this.H - mm) * this.k).toFixed(2); }
   rgb(hex) { const n = parseInt(hex.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255].map(v => (v / 255).toFixed(3)).join(' '); }
@@ -1335,12 +1338,21 @@ class PDFDoc {
       im.id = add([`<< /Type /XObject /Subtype /Image /Width ${im.w} /Height ${im.h} /ColorSpace ${cs} /BitsPerComponent 8 /Filter /DCTDecode /Length ${im.bytes.length} >>\nstream\n`, im.bytes, '\nendstream']);
     }
     const xo = this.images.map(im => `/${im.name} ${im.id} 0 R`).join(' ');
-    const kids = [];
+    const kids = [], cids = [];
     for (const p of this.pages) {
       const content = p.ops.join('\n');
-      const cid = add([`<< /Length ${content.length} >>\nstream\n`, content, '\nendstream']);
-      kids.push(add([`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /Font << /F1 ${F1} 0 R /F2 ${F2} 0 R >> /XObject << ${xo} >> >> /Contents ${cid} 0 R >>`]));
+      cids.push(add([`<< /Length ${content.length} >>\nstream\n`, content, '\nendstream']));
+      kids.push(add(null));
     }
+    const dests = this.dests || {};
+    this.pages.forEach((p, i) => {
+      const annots = [];
+      for (const L of p.links || []) {
+        const d = dests[L.key]; if (!d || d.page < 0) continue;
+        annots.push(add([`<< /Type /Annot /Subtype /Link /Rect [${this.X(L.x)} ${this.Y(L.y + L.hh)} ${this.X(L.x + L.w)} ${this.Y(L.y)}] /Border [0 0 0] /Dest [${kids[d.page]} 0 R /XYZ 0 ${this.Y(Math.max(0, d.y))} null] >>`]));
+      }
+      objs[kids[i] - 1] = [`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /Font << /F1 ${F1} 0 R /F2 ${F2} 0 R >> /XObject << ${xo} >> >> /Contents ${cids[i]} 0 R${annots.length ? ` /Annots [${annots.map(a => a + ' 0 R').join(' ')}]` : ''} >>`];
+    });
     objs[0] = ['<< /Type /Catalog /Pages 2 0 R >>'];
     objs[1] = [`<< /Type /Pages /Kids [${kids.map(k => k + ' 0 R').join(' ')}] /Count ${kids.length} >>`];
     const d = new Date(); const ds = `D:${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
@@ -1388,7 +1400,7 @@ function layoutPins(points, W, H, R, gap) {
   return { P, ok };
 }
 function drawPinsCanvas(ctx, W, H, points, unit) {
-  if (!points.length) return;
+  if (!points.length) return { P: [], R: 0 };
   // Nome del punto dentro il cerchio: punti e nomi non possono sovrapporsi tra loro.
   let fs = 13 * unit, lay, R;
   for (let k = 0; k < 6; k++) {
@@ -1413,6 +1425,7 @@ function drawPinsCanvas(ctx, W, H, points, unit) {
     ctx.font = `700 ${fs}px Helvetica, Arial, sans-serif`; ctx.fillStyle = '#16202a';
     ctx.fillText(q.p.pointLabel, q.x, q.y + fs * 0.04);
   }
+  return { P: lay.P, R };
 }
 function roundRect(ctx, x, y, w, hh, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + hh, r); ctx.arcTo(x + w, y + hh, x, y + hh, r); ctx.arcTo(x, y + hh, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
 async function blobBytes(b) { return new Uint8Array(await b.arrayBuffer()); }
@@ -1431,6 +1444,10 @@ async function buildReport({ cant, grp, fotos, piante, perPage, withPlans, redat
   };
   const newPage = () => { pdf.addPage(); header(); return TOP; };
   let y = newPage();
+  // collegamenti: punto della planimetria → foto, foto → planimetria
+  const fotoKey = f => { const i = fotos.indexOf(f); return i < 0 ? null : 'f' + i; };
+  const planKey = id => { const i = piante.findIndex(x => Store.same(x.id, id)); return i < 0 ? null : 'p' + i; };
+  const pianteNelRapporto = new Set();
 
   // Titolo e dati
   for (const ln of pdf.wrap(grp.data.titolo || 'Gruppo foto', CW, 17, true)) { y += 7; pdf.text(ln, M, y, { size: 17, bold: true, color: INK }); }
@@ -1460,31 +1477,50 @@ async function buildReport({ cant, grp, fotos, piante, perPage, withPlans, redat
       const s = Math.min(1, 2400 / Math.max(iw, ih)); const cw = Math.round(iw * s), ch = Math.round(ih * s);
       const c = document.createElement('canvas'); c.width = cw; c.height = ch;
       const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cw, ch); ctx.drawImage(im, 0, 0, cw, ch); if (im.close) im.close();
-      drawPinsCanvas(ctx, cw, ch, pts, Math.max(cw, ch) / 760);
+      const lay = drawPinsCanvas(ctx, cw, ch, pts, Math.max(cw, ch) / 760);
       const jpg = pdf.addJpeg(await blobBytes(await canvasToBlob(c, 'image/jpeg', 0.88)));
       let availH = BOT - (y + 14);
       const fitH = Math.min(CW * ch / cw, 230);
       if (availH < Math.min(fitH, 110)) { y = newPage(); availH = BOT - (y + 14); }
       y += 9;
+      pdf.dest?.(planKey(p.id), y - 6); pianteNelRapporto.add(planKey(p.id));
       pdf.text('PLANIMETRIA', M, y, { size: 7.5, bold: true, color: MUTED });
       pdf.text(p.data.label || '', M + 24, y, { size: 10, bold: true, color: INK, maxW: CW - 70 });
-      
+
       y += 3;
       const sc = Math.min(CW / cw, (BOT - y) / ch); const dw = cw * sc, dh = ch * sc;
       pdf.image(jpg, M + (CW - dw) / 2, y, dw, dh); pdf.rect(M + (CW - dw) / 2, y, dw, dh, { stroke: LINE, w: 0.2 });
+      // ogni cerchio della planimetria porta alla prima foto di quel punto
+      for (const q of lay.P) {
+        const half = Math.max(3, lay.R * sc);
+        pdf.link?.(M + (CW - dw) / 2 + q.x * sc - half, y + q.y * sc - half, 2 * half, 2 * half, fotoKey(q.p.fotos[0]));
+      }
       y += dh + 7;
       const legendHeading = () => {
         pdf.text(`LEGENDA PUNTI - ${p.data.label || 'Planimetria'}`, M, y, { size: 8, bold: true, color: MUTED, maxW: CW });
+        y += 4.2;
+        pdf.text('Tocca un punto della planimetria o un numero di foto per andare alla foto; sotto ogni foto, «Planimetria» riporta qui.', M, y, { size: 7, color: MUTED, maxW: CW });
         y += 5;
       };
-      if (y + 10 > BOT) y = newPage() + 4;
+      if (y + 14 > BOT) y = newPage() + 4;
       legendHeading();
       for (const point of pts) {
         const lines = pdf.wrap(reportPointLegend(point), CW, 9, false);
-        for (const ln of lines) {
+        let k = 0;
+        lines.forEach((ln, li) => {
           if (y + 5 > BOT) { y = newPage() + 4; legendHeading(); }
-          pdf.text(ln, M, y, { size: 9, color: INK }); y += 4.5;
-        }
+          pdf.text(ln, M, y, { size: 9, color: INK });
+          // «P1 - Foto n.» porta alla prima foto, ogni numero alla sua foto
+          let pos = 0;
+          const pre = pdfClean(`${point.pointLabel} - Foto n.`);
+          if (li === 0 && ln.startsWith(pre)) { pdf.link?.(M, y - 3.6, pdf.width(pre, 9), 4.8, fotoKey(point.fotos[0])); pos = pre.length; }
+          while (k < point.nums.length) {
+            const s = pdfClean(String(point.nums[k])); const i = ln.indexOf(s, pos); if (i < 0) break;
+            pdf.link?.(M + pdf.width(ln.slice(0, i), 9), y - 3.6, Math.max(pdf.width(s, 9), 3), 4.8, fotoKey(point.fotos[k]));
+            pos = i + s.length; k++;
+          }
+          y += 4.5;
+        });
         y += 2;
       }
     }
@@ -1514,13 +1550,15 @@ async function buildReport({ cant, grp, fotos, piante, perPage, withPlans, redat
       pdf.rect(x, yy, cellW, boxH, { stroke: LINE, w: 0.3 });
       pdf.text('Foto non disponibile su questo dispositivo', x + cellW / 2, yy + boxH / 2, { size: 9, color: MUTED, align: 'center' });
     }
+    pdf.dest?.(fotoKey(f), yy - 3);
     let cy = yy + boxH + 5.2;
     const lbl = `Foto n. ${f.reference || f.n}`;
     pdf.rect(x, cy - 3.6, 2.2, 4.6, { fill: SIG });
     pdf.text(lbl, x + 4, cy, { size: 9.5, bold: true, color: INK });
     pdf.text(fmtDateTime(f.data.taken), x + cellW, cy, { size: 7.8, color: MUTED, align: 'right' });
     const where = f.data.pianta ? `Planimetria: ${nameOf(f.data.pianta)}` : 'Senza punto su planimetria';
-    cy += 4; pdf.text(where, x, cy, { size: 7.5, color: MUTED, maxW: cellW });
+    cy += 4; const ww = pdf.text(where, x, cy, { size: 7.5, color: MUTED, maxW: cellW });
+    if (f.data.pianta && pianteNelRapporto.has(planKey(f.data.pianta))) pdf.link?.(x, cy - 3, Math.min(cellW, ww || cellW), 4, planKey(f.data.pianta));
     if (f.data.nota) {
       let lines = pdf.wrap(f.data.nota, cellW, 8.6, false);
       if (lines.length > maxLines) { lines = lines.slice(0, maxLines); lines[maxLines - 1] = lines[maxLines - 1].replace(/\s*\S*$/, '') + ' […]'; }
@@ -1590,6 +1628,13 @@ async function buildDocx({ cant, grp, fotos, piante, perPage, withPlans, redatto
     return `<w:p><w:pPr>${pr}</w:pPr>${runs}</w:p>`;
   };
   const tab = '<w:r><w:tab/></w:r>';
+  // collegamenti interni: segnalibri sulle foto e sulle planimetrie
+  let bmId = 1;
+  const bookmark = (name, inner) => { const id = bmId++; return `<w:bookmarkStart w:id="${id}" w:name="${name}"/>${inner}<w:bookmarkEnd w:id="${id}"/>`; };
+  const linkTo = (name, runs) => name ? `<w:hyperlink w:anchor="${name}" w:history="1">${runs}</w:hyperlink>` : runs;
+  const fotoBm = f => { const i = fotos.indexOf(f); return i < 0 ? null : 'foto_' + (i + 1); };
+  const planBm = id => { const i = piante.findIndex(x => Store.same(x.id, id)); return i < 0 ? null : 'planimetria_' + (i + 1); };
+  const pianteNelRapporto = new Set();
   const imageRun = (img, wmm, hmm) => {
     const cx = Math.round(wmm * MM), cy = Math.round(hmm * MM), id = docPrId++;
     return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="Immagine ${id}"/>` +
@@ -1632,10 +1677,14 @@ async function buildDocx({ cant, grp, fotos, piante, perPage, withPlans, redatto
       drawPinsCanvas(ctx, cw, ch, pts, Math.max(cw, ch) / 760);
       const img = addImage(new Uint8Array(await (await canvasToBlob(c, 'image/jpeg', 0.88)).arrayBuffer()), cw, ch);
       const [w, h] = fit(cw, ch, CW, 200);
-      body.push(para(run('PLANIMETRIA  ', { bold: true, size: 15, color: MUTED, spacing: 10 }) + run(p.data.label || '', { bold: true, size: 20, color: INK }), { before: 280, after: 40, keepNext: true }));
+      pianteNelRapporto.add(planBm(p.id));
+      body.push(para(bookmark(planBm(p.id), run('PLANIMETRIA  ', { bold: true, size: 15, color: MUTED, spacing: 10 }) + run(p.data.label || '', { bold: true, size: 20, color: INK })), { before: 280, after: 40, keepNext: true }));
       body.push(para(imageRun(img, w, h), { align: 'center', after: 120 }));
-      body.push(para(run(`LEGENDA PUNTI - ${p.data.label || 'Planimetria'}`, { bold: true, size: 16, color: MUTED }), { after: 80, keepNext: true }));
-      for (const point of pts) body.push(para(run(reportPointLegend(point), { size: 18, color: INK }), { after: 60 }));
+      body.push(para(run(`LEGENDA PUNTI - ${p.data.label || 'Planimetria'}`, { bold: true, size: 16, color: MUTED }), { after: 20, keepNext: true }));
+      body.push(para(run('Clic su un punto della legenda o su un numero di foto per andare alla foto; sotto ogni foto, «Planimetria» riporta qui.', { size: 14, color: MUTED }), { after: 80, keepNext: true }));
+      // «P1 - Foto n.» porta alla prima foto del punto, ogni numero alla sua foto
+      for (const point of pts) body.push(para(linkTo(fotoBm(point.fotos[0]), run(`${point.pointLabel} - Foto n.`, { size: 18, color: INK })) + run(' ', { size: 18 }) +
+        point.nums.map((n, k) => (k ? run(', ', { size: 18, color: INK }) : '') + linkTo(fotoBm(point.fotos[k]), run(String(n), { size: 18, color: ACC }))).join(''), { after: 60 }));
     }
   }
 
@@ -1657,9 +1706,10 @@ async function buildDocx({ cant, grp, fotos, piante, perPage, withPlans, redatto
       pic = para(imageRun(img, w, h), { align: 'center', after: 60 });
     } catch { pic = para(run('Foto non disponibile su questo dispositivo', { size: 18, color: MUTED }), { align: 'center', after: 60 }); }
     const where = f.data.pianta ? `Planimetria: ${nameOf(f.data.pianta)}` : 'Senza punto su planimetria';
-    cells.push(pic +
+    const torna = f.data.pianta && pianteNelRapporto.has(planBm(f.data.pianta)) ? planBm(f.data.pianta) : null;
+    cells.push(pic.replace('</w:pPr>', '</w:pPr>' + bookmark(fotoBm(f), '')) +
       para(run(`Foto n. ${f.reference || f.n}`, { bold: true, size: 19, color: INK }) + tab + run(fmtDateTime(f.data.taken), { size: 16, color: MUTED }), { tabs: [{ val: 'right', pos: TW(cellW) - 60 }], after: 20 }) +
-      para(run(where, { size: 15, color: MUTED }), { after: 30 }) +
+      para(linkTo(torna, run(where, { size: 15, color: torna ? ACC : MUTED })), { after: 30 }) +
       (f.data.nota ? para(run(f.data.nota, { size: 18, color: INK }), { after: 40, line: 264 }) : para('', { after: 0 })));
   }
   if (cells.length) {

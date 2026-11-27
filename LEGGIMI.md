@@ -4,6 +4,10 @@ App web installabile su iPhone e Android: si apre dal browser e si aggiunge alla
 
 ## Cosa fa
 
+### Dal punto della planimetria alle sue foto (versione 2.15)
+
+Nel rapporto PDF basta toccare (o cliccare) un cerchio della planimetria per andare alla prima foto di quel punto. Nella legenda, «P1 - Foto n.» porta alla prima foto del punto e ogni numero porta alla sua foto. Sotto ogni foto, la riga «Planimetria: …» riporta alla planimetria. Nel rapporto Word funzionano allo stesso modo la legenda e la riga «Planimetria» (in Word: Ctrl + clic). Il collegamento funziona nei lettori PDF più diffusi (Adobe, anteprima di iPhone e Mac, browser); alcune app di visualizzazione molto semplici possono ignorarlo.
+
 ### Punti del rapporto senza sovrapposizioni (versione 2.14)
 
 Nella planimetria del rapporto PDF e Word il nome del punto (P1, P2…) è scritto dentro il cerchio giallo, così punti e nomi non si sovrappongono mai. Se due o più punti di ripresa sono vicini, i cerchi vengono allontanati quanto basta e il punto reale resta segnato con un pallino nero collegato al cerchio da una linea. I punti distanti restano esattamente dove sono. Se i punti sono molto fitti, i cerchi diventano un po' più piccoli. La legenda sotto la planimetria non cambia.
