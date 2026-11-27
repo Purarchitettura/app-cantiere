@@ -299,7 +299,7 @@ const CONFIG = {
   CONTATTI_DEFAULT: 'geometrailariocorro@gmail.com · PEC ilariocorro@geopec.it · tel. 3475648284',
 };
 const MODE = CONFIG.CLIENT_ID && CONFIG.ROOT_FOLDER_ID ? 'drive' : 'demo';
-const APP_VERSION = '2.13 rapporto e legenda punti · 16/11/2026';
+const APP_VERSION = '2.14 punti del rapporto senza sovrapposizioni · 27/11/2026';
 
 /* =====================================================================
    REGOLE PER GLI AGGIORNAMENTI (da rispettare in ogni modifica futura)
@@ -1362,19 +1362,56 @@ function reportPoints(fotos, piantaId) {
   return groupPoints(fotos, piantaId).map((p, i) => ({ ...p, pointLabel: `P${i + 1}` }));
 }
 function reportPointLegend(p) { return `${p.pointLabel} - Foto n. ${p.nums.join(', ')}`; }
+// Disposizione dei segnaposto: se due punti sono vicini, i cerchi vengono allontanati quanto basta
+// per non sovrapporsi; il punto reale resta segnato con un pallino e una linea che lo collega al cerchio.
+function layoutPins(points, W, H, R, gap) {
+  const P = points.map(p => ({ p, ax: p.x * W, ay: p.y * H, x: p.x * W, y: p.y * H }));
+  const cl = (v, lo, hi) => Math.max(lo, Math.min(hi, v)), min = 2 * R + gap, dotMin = R + gap + 3;
+  for (const q of P) { q.x = cl(q.x, R, W - R); q.y = cl(q.y, R, H - R); }
+  const sep = (A, B, need, both) => {
+    let dx = B.x - A.x, dy = B.y - A.y; const d = Math.hypot(dx, dy);
+    if (d >= need - 0.01) return false;
+    if (d < 1e-6) { const g = (P.indexOf(B) + 1) * 2.399963; dx = Math.cos(g); dy = Math.sin(g); } else { dx /= d; dy /= d; }
+    const push = need - d + 0.01;
+    if (both) { A.x -= dx * push / 2; A.y -= dy * push / 2; B.x += dx * push / 2; B.y += dy * push / 2; } else { B.x += dx * push; B.y += dy * push; }
+    return true;
+  };
+  let moved = true;
+  for (let it = 0; it < 600 && moved; it++) {
+    moved = false;
+    for (let a = 0; a < P.length; a++) for (let b = a + 1; b < P.length; b++) if (sep(P[a], P[b], min, true)) moved = true;
+    // un cerchio non deve coprire il punto reale di un altro segnaposto
+    for (const q of P) for (const o of P) if (o !== q && (o.ax !== o.x || o.ay !== o.y) && sep({ x: o.ax, y: o.ay }, q, dotMin, false)) moved = true;
+    for (const q of P) { if (moved && it < 400) { q.x += (q.ax - q.x) * 0.03; q.y += (q.ay - q.y) * 0.03; } q.x = cl(q.x, R, W - R); q.y = cl(q.y, R, H - R); }
+  }
+  const ok = P.every((A, i) => P.every((B, j) => j <= i || Math.hypot(A.x - B.x, A.y - B.y) >= min - 0.5));
+  return { P, ok };
+}
 function drawPinsCanvas(ctx, W, H, points, unit) {
-  // Un solo punto per posizione, senza frecce né numeri delle foto sovrapposti.
-  for (const p of points) {
-    const cx = p.x * W, cy = p.y * H, r = 11 * unit;
-    ctx.fillStyle = '#f2b705'; ctx.strokeStyle = '#1f1a08'; ctx.lineWidth = 2 * unit;
-    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.font = `700 ${15 * unit}px Helvetica, Arial, sans-serif`;
-    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-    const tw = ctx.measureText(p.pointLabel).width + 8 * unit, th = 22 * unit;
-    const tx = Math.max(0, Math.min(W - tw, cx + r + 3 * unit));
-    const ty = Math.max(th / 2, Math.min(H - th / 2, cy));
-    ctx.fillStyle = '#ffffff'; ctx.fillRect(tx, ty - th / 2, tw, th);
-    ctx.fillStyle = '#16202a'; ctx.fillText(p.pointLabel, tx + 4 * unit, ty);
+  if (!points.length) return;
+  // Nome del punto dentro il cerchio: punti e nomi non possono sovrapporsi tra loro.
+  let fs = 13 * unit, lay, R;
+  for (let k = 0; k < 6; k++) {
+    ctx.font = `700 ${fs}px Helvetica, Arial, sans-serif`;
+    const tw = Math.max(...points.map(p => ctx.measureText(p.pointLabel).width));
+    R = Math.max(fs * 0.9, tw / 2 + fs * 0.38);
+    lay = layoutPins(points, W, H, R, 3 * unit);
+    if (lay.ok) break;
+    fs *= 0.85; // troppi punti vicini: cerchi un po' più piccoli e nuovo tentativo
+  }
+  const INK = '#1f1a08';
+  for (const q of lay.P) {
+    if (Math.hypot(q.x - q.ax, q.y - q.ay) < R * 0.35) continue;
+    ctx.strokeStyle = INK; ctx.lineWidth = 1.6 * unit;
+    ctx.beginPath(); ctx.moveTo(q.ax, q.ay); ctx.lineTo(q.x, q.y); ctx.stroke();
+    ctx.fillStyle = INK; ctx.beginPath(); ctx.arc(q.ax, q.ay, 3.4 * unit, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (const q of lay.P) {
+    ctx.fillStyle = '#f2b705'; ctx.strokeStyle = INK; ctx.lineWidth = 2 * unit;
+    ctx.beginPath(); ctx.arc(q.x, q.y, R, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.font = `700 ${fs}px Helvetica, Arial, sans-serif`; ctx.fillStyle = '#16202a';
+    ctx.fillText(q.p.pointLabel, q.x, q.y + fs * 0.04);
   }
 }
 function roundRect(ctx, x, y, w, hh, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + hh, r); ctx.arcTo(x + w, y + hh, x, y + hh, r); ctx.arcTo(x, y + hh, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }

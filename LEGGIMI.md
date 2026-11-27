@@ -4,6 +4,10 @@ App web installabile su iPhone e Android: si apre dal browser e si aggiunge alla
 
 ## Cosa fa
 
+### Punti del rapporto senza sovrapposizioni (versione 2.14)
+
+Nella planimetria del rapporto PDF e Word il nome del punto (P1, P2…) è scritto dentro il cerchio giallo, così punti e nomi non si sovrappongono mai. Se due o più punti di ripresa sono vicini, i cerchi vengono allontanati quanto basta e il punto reale resta segnato con un pallino nero collegato al cerchio da una linea. I punti distanti restano esattamente dove sono. Se i punti sono molto fitti, i cerchi diventano un po' più piccoli. La legenda sotto la planimetria non cambia.
+
 ### Rapporto PDF e Word (versione 2.13)
 
 Il rapporto non contiene più la firma del tecnico e la data conclusiva. Le didascalie delle foto conservano numero, data dello scatto, planimetria e nota, senza il nome dell'autore dello scatto. Rimangono i dati iniziali del rapporto, compreso «Redatto da».

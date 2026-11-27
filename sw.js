@@ -1,6 +1,6 @@
 // Foto Cantiere — service worker: l'app si apre anche senza rete.
 // Il sito ospita anche altre app (PuraStrumenti, Foto Perizie, Scheda sopralluogo): si cancellano solo le copie di Foto Cantiere (prefisso fc-).
-const VERSION = 'fc-v17-cache-propria'; // cache del codice: aggiornarla non tocca i dati (IndexedDB e Drive)
+const VERSION = 'fc-v18-punti-rapporto'; // cache del codice: aggiornarla non tocca i dati (IndexedDB e Drive)
 const SHELL = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
